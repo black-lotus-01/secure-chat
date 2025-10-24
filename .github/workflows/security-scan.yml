@@ -1,0 +1,105 @@
+name: Security Scanning
+
+on:
+  schedule:
+    - cron: '0 0 * * 0'  # Weekly on Sunday
+  workflow_dispatch:
+
+jobs:
+  dependency-scan:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: '20.x'
+    
+    - name: Install dependencies
+      run: npm ci
+    
+    - name: Run npm audit
+      run: npm audit --json > audit-report.json
+      continue-on-error: true
+    
+    - name: Upload audit report
+      uses: actions/upload-artifact@v4
+      with:
+        name: dependency-audit-report
+        path: audit-report.json
+        retention-days: 30
+    
+    - name: Check for critical vulnerabilities
+      run: |
+        CRITICAL=$(npm audit --json | jq '.metadata.vulnerabilities.critical')
+        HIGH=$(npm audit --json | jq '.metadata.vulnerabilities.high')
+        if [ "$CRITICAL" -gt 0 ] || [ "$HIGH" -gt 5 ]; then
+          echo "::error::Found $CRITICAL critical and $HIGH high vulnerabilities"
+          exit 1
+        fi
+      continue-on-error: true
+
+  static-analysis:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: '20.x'
+    
+    - name: Install dependencies
+      run: npm ci
+    
+    - name: Run ESLint security scan
+      run: npm run lint:security
+      continue-on-error: true
+    
+    - name: TypeScript security check
+      run: npm run type-check
+      continue-on-error: true
+
+  license-scan:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: '20.x'
+    
+    - name: Install dependencies
+      run: npm ci
+    
+    - name: Check licenses
+      run: npx license-checker --summary --production
+      continue-on-error: true
+
+  vulnerability-assessment:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    
+    - name: Run Trivy vulnerability scanner
+      uses: aquasecurity/trivy-action@master
+      with:
+        scan-type: 'fs'
+        scan-ref: '.'
+        format: 'sarif'
+        output: 'trivy-results.sarif'
+    
+    - name: Upload Trivy results
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: 'trivy-results.sarif'
